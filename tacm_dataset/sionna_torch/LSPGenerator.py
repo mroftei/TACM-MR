@@ -46,7 +46,7 @@ def matrix_sqrt_ns(A, numIters=100):
 
 def matrix_sqrt_eig(A):
     """Compute the square root of a Symmetric or Hermitian positive definite matrix or batch of matrices.
-    Eigen-decomposition is used to determine the matrix square root ($A^(1/2)=Q\Lambda^{1/2}Q^T$)
+    Eigen-decomposition is used to determine the matrix square root ($A^(1/2)=Q\\Lambda^{1/2}Q^T$)
     
     Mathematical source: https://rich-d-wilkinson.github.io/MATH3030/3.2-spectraleigen-decomposition.html#matrixroots
     Code source: https://github.com/pytorch/pytorch/issues/25481#issuecomment-1032789228

@@ -507,7 +507,7 @@ class SionnaScenario:
         h_ut = self.h_ut[:,None,:,None] # For broadcasting
         h_bs = self.h_bs[:,:,None,None] # For broadcasting
 
-        # Beak point distance
+        # Break point distance
         g = ((5./4.)*torch.pow(self.distances/100., 3.)
             *torch.exp(-self.distances/150.0))
         g = torch.where(torch.less_equal(self.distances, 18.0), 0.0, g)
@@ -524,7 +524,7 @@ class SionnaScenario:
         # distribution.
         s = torch.rand([self.batch_size, self.num_bs, self.num_ut, 1], generator=self.rng, dtype=self._dtype_real, device=self.device)
         s = (12.0 - max_value) * s + max_value
-        # Itc could happen that h_ut = 13m, and therefore max_value < 13m
+        # It could happen that h_ut = 13m, and therefore max_value < 13m
         s = torch.where(torch.less(s, 12.0), 12.0, s)
 
         h_e = r + (1.-r)*s
