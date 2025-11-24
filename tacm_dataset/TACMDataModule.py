@@ -40,6 +40,7 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 from torch.utils.data import Sampler, Dataset, DataLoader
+from torchdata.stateful_dataloader import StatefulDataLoader
 from tqdm import tqdm
 
 from .sionna_torch.ApplyTimeChannel import ApplyTimeChannel
@@ -88,7 +89,7 @@ class TACMDataset:
         with h5py.File(cspb_path, "r") as f:
             x = torch.from_numpy(f['x'][()])
             y = torch.from_numpy(f['y'][()]).to(torch.long)
-            t0 = torch.from_numpy(f['T0'][()]).to(torch.long)
+            # t0 = torch.from_numpy(f['T0'][()]).to(torch.long)
             beta = torch.from_numpy(f['beta'][()])
             T_s = torch.from_numpy(f['T_s'][()])
             
@@ -104,7 +105,7 @@ class TACMDataset:
         x = x.reshape((-1, 1, frame_size))
         reshape_factor = 32768//frame_size
         y = torch.repeat_interleave(y, reshape_factor)
-        t0 = torch.repeat_interleave(t0, reshape_factor)
+        # t0 = torch.repeat_interleave(t0, reshape_factor)
         beta = torch.repeat_interleave(beta, reshape_factor)
         T_s = torch.repeat_interleave(T_s, reshape_factor)
         S_idx = S_idx.reshape((-1, frame_size))
@@ -124,16 +125,13 @@ class TACMDataset:
             raise FileNotFoundError(f"Channel file {hdf5_path} does not exist. Set gen_chan=True to generate channel files.")
             
         with h5py.File(hdf5_path, "r") as f:
-            h_t = torch.from_numpy(f['h_t'][()])
-            tx_xy = torch.from_numpy(f['tx_xy'][()])
-            rx_xy = torch.from_numpy(f['rx_xy'][()])
-            topography = torch.from_numpy(f['topography'][()]) 
+            h_t = torch.from_numpy(f['h_t'][:,:n_rx])
+            tx_xy = torch.from_numpy(f['tx_xy'][:,:n_rx])
+            rx_xy = torch.from_numpy(f['rx_xy'][:,:n_rx])
+            # topography = torch.from_numpy(f['topography'][()]) 
 
         # Process channel data based on scenario
-        h_t = h_t[:,:n_rx]
-        tx_xy = tx_xy[:,:n_rx]
         tx_xy[..., :2] *= map_res
-        rx_xy = rx_xy[:,:n_rx]
         rx_xy[..., :2] *= map_res
 
         # Store processed data
@@ -149,13 +147,13 @@ class TACMDataset:
             self.data_h_t = h_t
             self.data_tx_xy = tx_xy
             self.data_rx_xy = rx_xy
-            self.topography = topography
+            # self.topography = topography
         elif scenario == "c":
             # Flattened multi-receiver format
             self.data_h_t = h_t[:, :n_rx].flatten(0,1).unsqueeze(1)
             self.data_tx_xy = tx_xy[:].repeat(n_rx, 1, 1)
             self.data_rx_xy = rx_xy[:, :n_rx].flatten(0,1).unsqueeze(1)
-            self.topography = topography.repeat(n_rx, 1, 1)
+            # self.topography = topography.repeat(n_rx, 1, 1)
         elif scenario == "b":
             # Multi-receiver with signal subsampling
             self.data_x = x[::n_rx]
@@ -166,7 +164,7 @@ class TACMDataset:
             self.data_h_t = h_t[::n_rx, :n_rx]
             self.data_tx_xy = tx_xy[::n_rx]
             self.data_rx_xy = rx_xy[::n_rx, :n_rx]
-            self.topography = topography[::n_rx]
+            # self.topography = topography[::n_rx]
         else:
             raise ValueError(f"Unknown scenario '{scenario}'. Must be one of: 'a', 'b', 'c', 'd'")
 
@@ -395,6 +393,7 @@ class TACMDataModule(pl.LightningDataModule):
                  snr_inband: bool = True, 
                  snr_range: List[int] = [-30, 10],
                  scenario: str = 'a', 
+                 norm: str = 'amp',
                  seed: int = 43, 
                  n_rx: int = 8, 
                  n_workers: int = 8):
@@ -411,7 +410,8 @@ class TACMDataModule(pl.LightningDataModule):
             raise ValueError(f"n_rx ({n_rx}) must be positive")
             
         self.dataset_root = os.path.expanduser(dataset_root)
-        self.batch_size = batch_size if scenario != "c" else batch_size//n_rx
+        # self.batch_size = batch_size if scenario != "c" else batch_size//n_rx
+        self.batch_size = batch_size
         self.download = download
         self.gen_chan = gen_chan
         self.in_memory = in_memory
@@ -424,12 +424,13 @@ class TACMDataModule(pl.LightningDataModule):
         self.n_topo = n_topo
         self.f_c = f_c
         self.bw = bw
-        self.map_res = 20  # meters/pixel
+        self.map_res = 50  # meters/pixel
         self.map_size = 1000  # Pixels x Pixels map size
         self.n_workers = n_workers
         self.snr_inband = snr_inband
         self.snr_range = snr_range
         self.scenario = scenario
+        self.norm = norm
 
         # Calculate noise power
         noise_power_db = -173.8 + 10 * np.log10(bw)
@@ -513,7 +514,7 @@ class TACMDataModule(pl.LightningDataModule):
 
         # Load and process labels
         labels = pd.read_csv(os.path.join(extract_root, "signal_record_C_2023.txt"), 
-                           header=None, sep='\s+', index_col=0, 
+                           header=None, sep=r'\s+', index_col=0, 
                            names=['label', 'T0', 'cfo', 'beta', 'U', 'D', 'SNR', 'P(N)'])
         y = np.array([self.classes.index(label) for label in labels.label])
 
@@ -575,7 +576,7 @@ class TACMDataModule(pl.LightningDataModule):
             target_snr = target_snr.uniform_(snr_min, snr_max, generator=snr_gen)
             
             if self.scenario == "d":
-                target_power = target_snr + 10*np.log10((10**(scenario_gen.chan_gen.get_noise_power()/10))*n_rx)
+                target_power = target_snr + scenario_gen.chan_gen.get_noise_power()
                 target_power[:] = 10*torch.log10((10**(target_power[0]/10))/n_rx)
             else:
                 target_power = target_snr + scenario_gen.chan_gen.get_noise_power()
@@ -676,44 +677,93 @@ class TACMDataModule(pl.LightningDataModule):
             z, rx_pow_db, snr = self._apply_channel(x[:,:1,None], h_t, self.noise_power_lin, None)
             z = z.squeeze(2,3)[...,self.l_min*-1:self.l_max*-1]
 
-            # Normalize to [-1.0, 1.0] range per frame
-            new_min, new_max = -1.0, 1.0
-            z_max = torch.amax(torch.abs(z), axis=(1,2), keepdims=True)  # farthest value from 0 in each channel
-            scale = ((new_max - new_min) / (z_max*2))
-            z *= scale
-
-            # Calculate SNR metrics
+            # Prepare powers and SNR tensors
+            rx_pow_db = rx_pow_db.flatten(1)
+            snr = snr.flatten(1)
+            noise_dBm = rx_pow_db - snr
             p_total_dbm = 10*torch.log10(torch.sum(10**(rx_pow_db.flatten(1)/10), 1))
-            p_noise_total_dbm = (10*torch.log10((10**((rx_pow_db - snr)/10)).sum((1,2))))
-            snr_total = p_total_dbm - p_noise_total_dbm
-            
+            p_noise_total_dbm = (10*torch.log10((10**(noise_dBm/10)).sum((1))))
+            N0_db = noise_dBm - 10 * np.log10(self.bw) # Noise spectral density N0
+
+            # if self.scenario == "c":
+            #     z = z.flatten(0,1).unsqueeze(1)
+            #     rx_pow_db = rx_pow_db.flatten(0,1).unsqueeze(1)
+            #     snr = snr.flatten(0,1).unsqueeze(1)
+            #     snr = snr.flatten(0,1).unsqueeze(1)
+            #     for key in ['y', 'T_s', 'beta']:
+            #         batch[key] = batch[key].repeat(self.n_rx)
+            #     for key in ['S_idx']:
+            #         batch[key] = batch[key].repeat(self.n_rx, 1)
+            #     for key in ['tx_xy', 'rx_xy']:
+            #         batch[key] = batch[key].repeat(self.n_rx, 1, 1)
+
+            # Normalize to [-1.0, 1.0] range per frame
+            match self.norm:
+                case 'amp':
+                    # Per-frame normalize amplitude to -1.0:1.0
+                    z_max = torch.amax(torch.abs(z), axis=(1,2), keepdims=True) # farthest value from 0 in each frame
+                    z = z / (z_max + 1e-8)
+
+                    x_max = torch.amax(torch.abs(x), axis=(1,2), keepdims=True) # farthest value from 0 in each frame
+                    x_bar = x / (x_max + 1e-8)
+                case 'utp':
+                    # Per-frame normalize to unit total power
+                    z_rms = torch.sqrt(torch.mean(torch.abs(z) ** 2, dim=-1, keepdim=True))
+                    z /= (z_rms + 1e-8)
+                    x_rms = torch.sqrt(torch.mean(torch.abs(x) ** 2, dim=-1, keepdim=True))
+                    x_bar = x / (x_rms + 1e-8)
+                case 'usp':
+                    # Per-frame normalize to unit signal power
+                    z /= (torch.sqrt(10**(rx_pow_db/10)) + 1e-8)
+                    x_bar = x / (torch.sqrt(10**(0/10)) + 1e-8) # 0dB x_power_db
+    
+            # Calculate Es/N0
+            T_s_db = 10*torch.log10(batch['T_s'])
+            Es_N0_db = rx_pow_db + T_s_db[:,None] - N0_db
+
+            # Calculate SNR for Equal Gain Combining
+            # SNR_EGC = (1/N)(√SNR₁ + √SNR₂ + ...)²
+            # snr_egc = 10*torch.log10(torch.sum(torch.sqrt(10**(snr/10)), 1)**2 / (snr.shape[1]))
+
+            # Calculate ASNR for Maximum Ratio Combining
+            # SNR_MRC = SNR₁ + SNR₂ + ...
+            asnr = 10*torch.log10(torch.sum(10**(snr/10), 1))
+            aesn0 = 10*torch.log10(torch.sum(10**(Es_N0_db/10), 1))
+
             if self.snr_inband:  # Apply in-band SNR calculation
-                bw = 10*torch.log10((1/batch['T_s'])*(1+batch['beta']))
-                snr -= bw[:,None,None]
-                snr_total -= bw
+                bw_db = 10*torch.log10((1/batch['T_s'])*(1+batch['beta'])) # Signal bandwidth in dBHz
+                # SNR_i = P_signal_i / (N0 × BW_signal)
+                snr_inband = rx_pow_db - N0_db - bw_db[:,None]
+                asnr_inband = 10*torch.log10(torch.sum(10**(snr_inband/10), 1))
+                batch['snr_inband'] = snr_inband
+                batch['asnr_inband'] = asnr_inband
 
             # Update batch with processed data
             batch['x'] = z
-            batch['snr'] = snr.flatten(1)
-            batch['snr_total'] = snr_total
-            batch['pow_rx'] = rx_pow_db.flatten(1)
+            batch['x_bar'] = x_bar
+            batch['snr'] = snr
+            batch['asnr'] = asnr
+            batch['esn0'] = Es_N0_db
+            batch['aesn0'] = aesn0
+            batch['pow_rx'] = rx_pow_db
+            batch['pow_total'] = p_total_dbm
             return batch
         else:
             return batch
     
-    def train_dataloader(self) -> DataLoader:
+    def train_dataloader(self) -> StatefulDataLoader:
         """Return the training dataloader."""
         return self._data_loader(self.ds_train)
 
-    def val_dataloader(self) -> DataLoader:
+    def val_dataloader(self) -> StatefulDataLoader:
         """Return the validation dataloader."""
         return self._data_loader(self.ds_val)
     
-    def test_dataloader(self) -> DataLoader:
+    def test_dataloader(self) -> StatefulDataLoader:
         """Return the test dataloader."""
         return self._data_loader(self.ds_test)
 
-    def _data_loader(self, dataset: Dataset) -> DataLoader:
+    def _data_loader(self, dataset: Dataset) -> StatefulDataLoader:
         """
         Create a DataLoader with custom sampling for the TACM dataset.
         
@@ -724,7 +774,7 @@ class TACMDataModule(pl.LightningDataModule):
             Configured DataLoader with custom TACM sampler
         """
         gen = torch.Generator().manual_seed(self.seed)
-        return DataLoader(
+        return StatefulDataLoader(
             dataset,
             batch_size=1,
             batch_sampler=TACMSampler(len(dataset), len(dataset.h_indices), self.batch_size, gen),

@@ -78,6 +78,7 @@ dm = TACMDataModule(
     f_c=2.4e9,               # Carrier frequency (2.4 GHz)
     bw=20e3,                 # Bandwidth (20 kHz)
     n_topo=10000,            # Number of topographic scenarios
+    norm='amp',              # Normalization method ('amp', 'utp', 'usp')
     seed=42                  # Random seed for reproducibility
 )
 ```
@@ -119,9 +120,11 @@ batch = {
     'snr_total': torch.Tensor,   # Total SNR [batch]
     'T_s': torch.Tensor,         # Symbol period [batch]
     'beta': torch.Tensor,        # Roll-off factor [batch]
-    'tx_xy': torch.Tensor,       # Transmitter coordinates
-    'rx_xy': torch.Tensor,       # Receiver coordinates
-    'pow_rx': torch.Tensor,      # Received power [batch, receivers]
+    'S_idx': torch.Tensor,       # Symbol indices [batch, frame_size]
+    'tx_xy': torch.Tensor,       # Transmitter coordinates [batch, 1, 3]
+    'rx_xy': torch.Tensor,       # Receiver coordinates [batch, n_rx, 3]
+    'pow_rx': torch.Tensor,      # Received power in dBm [batch, receivers]
+    'N0': torch.Tensor,          # Noise spectral density in dB [batch, receivers]
 }
 ```
 
@@ -142,7 +145,9 @@ batch = {
 | `f_c` | `900e6` | Carrier frequency in Hz |
 | `bw` | `30e3` | Signal bandwidth in Hz |
 | `n_topo` | `28000` | Number of topographic scenarios |
+| `norm` | `'amp'` | Normalization method ('amp', 'utp', 'usp') |
 | `seed` | `43` | Random seed |
+| `n_workers` | `8` | Number of data loading workers |
 
 ---
 
